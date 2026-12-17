@@ -68,6 +68,7 @@ PRD 记录**用户可感知的行为与验收标准**。TDD 记录**如何实现
 | v1.0.41 | 2026-12-09 | 目录、语法、音标、笔记气泡与浮窗 | [prd-2026-12-09-outline-grammar-notes.md](prd/prd-2026-12-09-outline-grammar-notes.md) | [tdd/tdd-2026-12-09-outline-grammar-notes.md](tdd/tdd-2026-12-09-outline-grammar-notes.md) |
 | v1.0.42 | 2026-12-12 | 检查更新使用发布信息里的校验值 | [prd-2026-12-12-update-checksum.md](prd/prd-2026-12-12-update-checksum.md) | [tdd-2026-12-12-update-checksum.md](tdd/tdd-2026-12-12-update-checksum.md) |
 | v1.0.43 | 2026-12-13 | 下载更新兼容代理和直连 | [prd-2026-12-13-update-download-route.md](prd/prd-2026-12-13-update-download-route.md) | [tdd-2026-12-13-update-download-route.md](tdd/tdd-2026-12-13-update-download-route.md) |
+| unreleased | 2026-12-17 | 启动时不自动弹出设置 | [prd-2026-12-17-no-launch-settings.md](prd/prd-2026-12-17-no-launch-settings.md) | [tdd-2026-12-17-no-launch-settings.md](tdd/tdd-2026-12-17-no-launch-settings.md) |
 
 未单独成对的发布：
 
@@ -150,6 +151,7 @@ v1.0.12 / v1.0.13 导读进入 Inspector
   → v1.0.37 残缺选区先补成整句再分析；语法按递归结构一次展开整棵树
   → v1.0.38 整句选区不再并进相邻句；跨页选区保留上一页文字
   → v1.0.41 音标只来自词典，查不到就留空；语法拆解只分析长难句，停在从句
+  → unreleased 启动时不自动弹出设置页
 ```
 
 ### 文库

@@ -18,8 +18,6 @@ struct ContentView: View {
     @ObservedObject private var restorationStore = ReadingRestorationStore.shared
     @EnvironmentObject private var appUpdate: AppUpdateCenter
     @Environment(\.openWindow) private var openWindow
-    @AppStorage("llm_base_url") private var baseURL = ""
-    @AppStorage("llm_model") private var model = ""
 
     var body: some View {
         NavigationSplitView(columnVisibility: outlineColumnVisibility) {
@@ -254,21 +252,7 @@ struct ContentView: View {
             appUpdate.startIfNeeded()
         }
         .onAppear {
-            let args = ProcessInfo.processInfo.arguments
-            if args.contains("--uitesting-show-settings") {
-                showSetupSheet = true
-                return
-            }
-            guard !args.contains("--uitesting") else { return }
-            // Show LLM setup sheet if not configured (and user didn't opt "never remind")
-            if baseURL.isEmpty || model.isEmpty {
-                showSetupSheet = true
-                return
-            }
-            let storedKey = KeychainService.loadLLMAPIKey(
-                for: SettingsRuntimeService.shared.normalizedLLMBaseURL(baseURL)
-            ) ?? ""
-            if storedKey.isEmpty {
+            if ProcessInfo.processInfo.arguments.contains("--uitesting-show-settings") {
                 showSetupSheet = true
             }
         }
