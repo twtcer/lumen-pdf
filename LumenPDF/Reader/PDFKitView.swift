@@ -471,6 +471,34 @@ struct PDFKitView: NSViewRepresentable {
         private var lastUserScrollAt: TimeInterval = 0
         private var lastPublishedOutlinePage: Int = -1
         private var lastPublishedOutlineY: Double = .nan
+        private var lastOutlinePublishAt: TimeInterval = 0
+        /// Parsed note anchors for the last `parent.noteAnchorRequests` value.
+        private var cachedAnchorSource: [NoteAnchorRequest]?
+        private var cachedAnchorEntries: [ResolvedNoteAnchor] = []
+        /// Visible line rects per page in PDFView space; they do not change with scroll/zoom.
+        private var cachedPageTextRects: [Int: [CGRect]] = [:]
+
+        private struct ResolvedNoteAnchor {
+            let anchor: NoteAnchorRequest
+            let lineRects: [CGRect]
+            let text: String?
+
+            init(request: NoteAnchorRequest) {
+                anchor = request
+                lineRects = AnnotationBoundsCodec.parse(request.boundsStr)
+                text = request.pageMarkups.first?.text
+            }
+        }
+
+        private func cachedAnchorRequests() -> [ResolvedNoteAnchor] {
+            let saved = parent.noteAnchorRequests
+            if let cachedAnchorSource, cachedAnchorSource == saved {
+                return cachedAnchorEntries
+            }
+            cachedAnchorSource = saved
+            cachedAnchorEntries = saved.map(ResolvedNoteAnchor.init(request:))
+            return cachedAnchorEntries
+        }
         private var pendingRestoreTimeoutWorkItem: DispatchWorkItem?
         /// Reading position is re-applied on this schedule after the document is assigned,
         /// because PDFKit keeps re-laying out until the restored window frame and split widths
@@ -509,6 +537,9 @@ struct PDFKitView: NSViewRepresentable {
             annotationSaveDebounce?.invalidate()
             annotationSaveDebounce = nil
             persistFreeMarkups()
+            cachedPageTextRects.removeAll()
+            cachedAnchorEntries = []
+            cachedAnchorSource = nil
             ReaderUndoHistoryPolicy.clearActions(for: self, from: configureUndoHistory())
         }
 
@@ -756,12 +787,17 @@ struct PDFKitView: NSViewRepresentable {
                       from: pdfView,
                       documentView: documentView
                   ) else { return }
+            let now = ProcessInfo.processInfo.systemUptime
             if focus.pageIndex == lastPublishedOutlinePage,
                abs(focus.y - lastPublishedOutlineY) < 1 {
                 return
             }
+            if focus.pageIndex == lastPublishedOutlinePage, now - lastOutlinePublishAt < 0.12 {
+                return
+            }
             lastPublishedOutlinePage = focus.pageIndex
             lastPublishedOutlineY = focus.y
+            lastOutlinePublishAt = now
             parent.onVisibleTopChanged(focus.pageIndex, focus.y)
         }
 
@@ -1351,7 +1387,8 @@ struct PDFKitView: NSViewRepresentable {
             // One-time migration: if we have no stored free markups yet but the freshly loaded PDF
             // contains some (baked in by older versions), seed the store before stripping so we
             // don't lose the user's existing free highlights/underlines.
-            if FreeMarkupStore.load(filePath).isEmpty {
+            let freeItems = FreeMarkupStore.load(filePath)
+            if freeItems.isEmpty {
                 persistFreeMarkups()
             }
 
@@ -1387,14 +1424,12 @@ struct PDFKitView: NSViewRepresentable {
             }
 
             // Free highlights / underlines — source of truth: FreeMarkupStore (UserDefaults).
-            for item in FreeMarkupStore.load(filePath) {
+            for item in freeItems {
                 guard let page = doc.page(at: item.page) else { continue }
                 restoreFreeMarkup(item, on: page)
             }
         }
 
-        /// Remove vocabulary / note / free annotations that may be physically embedded in the PDF
-        /// (written by older app versions). They are re-applied afterwards from app-side stores.
         private func stripManagedAnnotations(from doc: PDFDocument) {
             for index in 0..<doc.pageCount {
                 guard let page = doc.page(at: index) else { continue }
@@ -1823,6 +1858,7 @@ struct PDFKitView: NSViewRepresentable {
 
         @objc func viewportGeometryChanged(_ notification: Notification) {
             attachViewportObserverIfNeeded()
+            cachedPageTextRects.removeAll()
             followTranslationAnchor()
             refreshTranslationSelectionEmphasis()
             if let layoutTransitionMode {
@@ -2031,11 +2067,16 @@ struct PDFKitView: NSViewRepresentable {
             var visibleUnion = CGRect.null
             var all = CGRect.null
             let visible = pdfView.bounds
+            let pdfFrameInWindow = pdfView.convert(pdfView.bounds, to: nil)
             for markup in markups {
                 guard let page = document.page(at: markup.pageIndex) else { continue }
                 for rect in markup.lineRects where !rect.isNull && !rect.isEmpty {
                     let inView = pdfView.convert(rect, from: page)
-                    let converted = swiftUIRect(boundsInPage: rect, page: page, pdfView: pdfView)
+                    let converted = swiftUIRect(
+                        boundsInPDFView: inView,
+                        pdfFrameInWindow: pdfFrameInWindow,
+                        viewToWindow: { pdfView.convert($0, to: nil) }
+                    )
                     guard converted.width > 0, converted.height > 0 else { continue }
                     all = all.isNull ? converted : all.union(converted)
                     if inView.intersects(visible) {
@@ -2046,10 +2087,44 @@ struct PDFKitView: NSViewRepresentable {
             return visibleUnion.isNull ? all : visibleUnion
         }
 
+        /// The page's text lines in page coordinates do not change with scrolling.
+        /// Compute them once per page and let the per-frame caller convert them.
+        private func pageTextRects(
+            for page: PDFPage,
+            pageIndex: Int
+        ) -> [CGRect] {
+            if let cached = cachedPageTextRects[pageIndex] {
+                return cached
+            }
+            let pageTextSelection = page.selection(for: page.bounds(for: .cropBox))
+            let pageTextLines = pageTextSelection?.selectionsByLine() ?? []
+            let converted = pageTextLines.compactMap { selection -> CGRect? in
+                let rect = selection.bounds(for: page)
+                return rect.isEmpty ? nil : rect
+            }
+            cachedPageTextRects[pageIndex] = converted
+            return converted
+        }
+
         private static func swiftUIRect(boundsInPage: CGRect, page: PDFPage, pdfView: PDFView) -> CGRect {
             let boundsInPDFView = pdfView.convert(boundsInPage, from: page)
             let boundsInWindow = pdfView.convert(boundsInPDFView, to: nil)
             let pdfFrameInWindow = pdfView.convert(pdfView.bounds, to: nil)
+            return CGRect(
+                x: boundsInWindow.minX - pdfFrameInWindow.minX,
+                y: pdfFrameInWindow.maxY - boundsInWindow.maxY,
+                width: boundsInWindow.width,
+                height: boundsInWindow.height
+            )
+        }
+
+        /// Convert a PDFView-space rect into SwiftUI space relative to the PDFView frame.
+        private static func swiftUIRect(
+            boundsInPDFView: CGRect,
+            pdfFrameInWindow: CGRect,
+            viewToWindow: (CGRect) -> CGRect
+        ) -> CGRect {
+            let boundsInWindow = viewToWindow(boundsInPDFView)
             return CGRect(
                 x: boundsInWindow.minX - pdfFrameInWindow.minX,
                 y: pdfFrameInWindow.maxY - boundsInWindow.maxY,
@@ -2065,42 +2140,58 @@ struct PDFKitView: NSViewRepresentable {
                 return
             }
 
+            let requests = cachedAnchorRequests()
+            guard !requests.isEmpty else {
+                DispatchQueue.main.async { self.parent.onNoteAnchorsChanged([]) }
+                return
+            }
+
+            let visiblePages = Set(pdfView.visiblePages.map { document.index(for: $0) })
+            guard !visiblePages.isEmpty else {
+                DispatchQueue.main.async { self.parent.onNoteAnchorsChanged([]) }
+                return
+            }
+
             let pdfFrameInWindow = pdfView.convert(pdfView.bounds, to: nil)
             let visibleRect = pdfView.bounds
-            var textRectsByPageIndex: [Int: [CGRect]] = [:]
-            let requests = NoteAnchorCatalog.includingUnderlines(
-                saved: parent.noteAnchorRequests, visiblePages: pdfView.visiblePages, document: document
-            )
+            let containerRect = CGRect(origin: .zero, size: pdfView.bounds.size).insetBy(dx: 4, dy: 4)
             let anchors = requests.compactMap { request -> NoteAnchorPosition? in
-                guard let page = pdfView.document?.page(at: request.pageIndex) else { return nil }
-                let rects = Self.parseAnnotationRects(request.boundsStr)
-                guard let first = rects.first, !first.isEmpty else { return nil }
+                let placed = resolvedAnchorForVisiblePages(request, visiblePages: visiblePages)
+                guard let placed else { return nil }
+                let rects = placed.lineRects
+                guard let first = rects.first, !first.isEmpty,
+                      let page = document.page(at: placed.pageIndex) else { return nil }
 
                 let union = rects.dropFirst().reduce(first) { $0.union($1) }
                 let selectionInPDFView = pdfView.convert(union, from: page)
                 guard selectionInPDFView.intersects(visibleRect.insetBy(dx: -48, dy: -48)) else { return nil }
 
-                let lineRects = rects.map { Self.swiftUIRect(boundsInPage: $0, page: page, pdfView: pdfView) }
-                let textRects = textRectsByPageIndex[request.pageIndex] ?? {
-                    let pageTextSelection = page.selection(for: page.bounds(for: .cropBox))
-                    let pageTextLines = pageTextSelection?.selectionsByLine() ?? []
-                    let converted = pageTextLines.compactMap { selection -> CGRect? in
-                        let rect = selection.bounds(for: page)
-                        guard !rect.isEmpty else { return nil }
-                        return Self.swiftUIRect(boundsInPage: rect, page: page, pdfView: pdfView)
-                    }
-                    textRectsByPageIndex[request.pageIndex] = converted
-                    return converted
-                }()
+                let lineRects = rects.map { rect -> CGRect in
+                    let rectInPDFView = pdfView.convert(rect, from: page)
+                    return Self.swiftUIRect(
+                        boundsInPDFView: rectInPDFView,
+                        pdfFrameInWindow: pdfFrameInWindow,
+                        viewToWindow: { pdfView.convert($0, to: nil) }
+                    )
+                }
+                let textRects = pageTextRects(
+                    for: page,
+                    pageIndex: placed.pageIndex
+                ).map { rect -> CGRect in
+                    Self.swiftUIRect(
+                        boundsInPDFView: pdfView.convert(rect, from: page),
+                        pdfFrameInWindow: pdfFrameInWindow,
+                        viewToWindow: { pdfView.convert($0, to: nil) }
+                    )
+                }
                 let placement = NoteAnchorPlacementPolicy.place(
                     lineRects: lineRects,
                     textRects: textRects,
-                    containerRect: CGRect(origin: .zero, size: pdfView.bounds.size).insetBy(dx: 4, dy: 4)
+                    containerRect: containerRect
                 )
                 guard let point = placement?.point else { return nil }
 
-                let unionInPDFView = pdfView.convert(union, from: page)
-                let unionInWindow = pdfView.convert(unionInPDFView, to: nil)
+                let unionInWindow = pdfView.convert(selectionInPDFView, to: nil)
                 let anchorRect = CGRect(
                     x: unionInWindow.minX - pdfFrameInWindow.minX,
                     y: pdfFrameInWindow.maxY - unionInWindow.maxY,
@@ -2109,18 +2200,44 @@ struct PDFKitView: NSViewRepresentable {
                 )
 
                 return NoteAnchorPosition(
-                    id: request.id,
-                    noteId: request.noteId,
-                    pageIndex: request.pageIndex,
+                    id: request.anchor.id,
+                    noteId: request.anchor.noteId,
+                    pageIndex: placed.pageIndex,
                     point: point,
                     anchorRect: anchorRect,
                     pageMarkup: PDFPageMarkup(
-                        pageIndex: request.pageIndex, lineRects: rects,
-                        text: rects.compactMap { page.selection(for: $0)?.string }.joined(separator: " ")
+                        pageIndex: placed.pageIndex, lineRects: rects,
+                        text: request.text ?? placed.text ?? ""
                     )
                 )
             }
             DispatchQueue.main.async { self.parent.onNoteAnchorsChanged(anchors) }
+        }
+
+        /// Resolve a cross-page note to the last page currently visible. The
+        /// geometry was parsed once in `ResolvedNoteAnchor`, so scrolling only
+        /// filters the already-decoded markups.
+        private func resolvedAnchorForVisiblePages(
+            _ entry: ResolvedNoteAnchor,
+            visiblePages: Set<Int>
+        ) -> (pageIndex: Int, lineRects: [CGRect], text: String?)? {
+            let request = entry.anchor
+            let markups = request.pageMarkups
+            guard !markups.isEmpty else {
+                return entry.lineRects.isEmpty
+                    ? nil
+                    : (request.pageIndex, entry.lineRects, entry.text)
+            }
+            let candidates = markups.filter { visiblePages.contains($0.pageIndex) }
+            guard let lastPageIndex = candidates.map(\.pageIndex).max() else { return nil }
+            let pageMarkups = candidates.filter { $0.pageIndex == lastPageIndex }
+            let rects = pageMarkups.flatMap(\.lineRects)
+            guard !rects.isEmpty else {
+                return entry.lineRects.isEmpty
+                    ? nil
+                    : (lastPageIndex, entry.lineRects, entry.text)
+            }
+            return (lastPageIndex, rects, pageMarkups.first?.text)
         }
 
         // MARK: Scroll offset
