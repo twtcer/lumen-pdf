@@ -338,6 +338,8 @@ struct PDFKitView: NSViewRepresentable {
                        name: .removeUnderlineNote, object: nil)
         nc.addObserver(context.coordinator, selector: #selector(Coordinator.savePositionNow(_:)),
                        name: .saveReadingPositionNow, object: nil)
+        nc.addObserver(context.coordinator, selector: #selector(Coordinator.flushAnnotations(_:)),
+                       name: .flushAnnotations, object: nil)
         // App-level: save on quit
         nc.addObserver(context.coordinator, selector: #selector(Coordinator.appWillTerminate(_:)),
                        name: NSApplication.willTerminateNotification, object: nil)
@@ -637,6 +639,15 @@ struct PDFKitView: NSViewRepresentable {
                     self?.persistFreeMarkups()
                 }
             }
+        }
+
+        @objc func flushAnnotations(_ notification: Notification) {
+            guard notification.object == nil
+                || (notification.object as? PDFView) === pdfView
+            else { return }
+            annotationSaveDebounce?.invalidate()
+            annotationSaveDebounce = nil
+            persistFreeMarkups()
         }
 
         /// Rebuild the free-markup store from the annotations currently live on the document.
@@ -1394,85 +1405,7 @@ struct PDFKitView: NSViewRepresentable {
 
             // Drop any app-managed annotations physically baked into the PDF by older versions, then
             // re-apply every kind from its own store so styling/color stays consistent and current.
-            stripManagedAnnotations(from: doc)
-
-            // Vocabulary highlights — source of truth: database.
-            let entries = (try? ReaderPersistence.shared.listVocabulary()) ?? []
-            for entry in entries where entry.pdfPath == filePath {
-                guard let page = doc.page(at: Int(entry.pageIndex)) else { continue }
-                addVocabAnnotation(
-                    entryId: entry.id,
-                    boundsStr: entry.selectionBounds,
-                    to: page,
-                    isRestore: true
-                )
-            }
-
-            // Note-linked underlines — source of truth: database.
-            let notes = (try? ReaderPersistence.shared.listNotesByPdf(pdfPath: filePath)) ?? []
-            for note in notes {
-                let markups = PDFPageMarkupCodec.decode(
-                    note.pageMarkups,
-                    fallbackPage: Int(note.pageIndex),
-                    fallbackBoundsStr: note.boundsStr,
-                    fallbackText: note.content
-                )
-                for markup in markups {
-                    guard let page = doc.page(at: markup.pageIndex) else { continue }
-                    restoreNoteUnderline(noteId: note.id, boundsStr: markup.boundsStr, on: page)
-                }
-            }
-
-            // Free highlights / underlines — source of truth: FreeMarkupStore (UserDefaults).
-            for item in freeItems {
-                guard let page = doc.page(at: item.page) else { continue }
-                restoreFreeMarkup(item, on: page)
-            }
-        }
-
-        private func stripManagedAnnotations(from doc: PDFDocument) {
-            for index in 0..<doc.pageCount {
-                guard let page = doc.page(at: index) else { continue }
-                let managed = page.annotations.filter { ann in
-                    let tag = ann.userName ?? ""
-                    let contents = ann.contents ?? ""
-                    return tag == "__fh" || tag == "__fu"
-                        || contents.hasPrefix("free:")
-                        || contents.hasPrefix("vocab:")
-                        || contents.hasPrefix("note:")
-                }
-                managed.forEach { page.removeAnnotation($0) }
-            }
-        }
-
-        private func restoreNoteUnderline(noteId: String, boundsStr: String, on page: PDFPage) {
-            for rect in Self.parseAnnotationRects(boundsStr) {
-                page.addAnnotation(
-                    PDFMarkupAppearance.makeUnderline(
-                        bounds: rect,
-                        userName: noteId,
-                        contents: "note:\(noteId)"
-                    )
-                )
-            }
-        }
-
-        private func restoreFreeMarkup(_ item: FreeMarkupStore.Item, on page: PDFPage) {
-            let lineRects = Self.parseAnnotationRects(item.boundsStr)
-            guard !lineRects.isEmpty else { return }
-            if item.type == "underline" {
-                _ = Self.makeMarkupAnnotations(
-                    lineRects: lineRects, selection: nil, type: .underline,
-                    color: PDFMarkupAppearance.underlineColor,
-                    tag: "__fu", page: page, contents: "free:underline"
-                )
-            } else {
-                _ = Self.makeMarkupAnnotations(
-                    lineRects: lineRects, selection: nil, type: .highlight,
-                    color: PDFHighlightAnnotationFactory.nativeHighlightColor,
-                    tag: "__fh", page: page, contents: "free:highlight"
-                )
-            }
+            ReaderAnnotationRestorer.apply(to: doc, filePath: filePath, freeItems: freeItems)
         }
 
         private func pageHasVocabHighlight(entryId: String, on page: PDFPage) -> Bool {

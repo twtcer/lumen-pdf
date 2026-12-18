@@ -70,6 +70,7 @@ PRD 记录**用户可感知的行为与验收标准**。TDD 记录**如何实现
 | v1.0.43 | 2026-12-13 | 下载更新兼容代理和直连 | [prd-2026-12-13-update-download-route.md](prd/prd-2026-12-13-update-download-route.md) | [tdd-2026-12-13-update-download-route.md](tdd/tdd-2026-12-13-update-download-route.md) |
 | unreleased | 2026-12-17 | 启动时不自动弹出设置 | [prd-2026-12-17-no-launch-settings.md](prd/prd-2026-12-17-no-launch-settings.md) | [tdd-2026-12-17-no-launch-settings.md](tdd/tdd-2026-12-17-no-launch-settings.md) |
 | unreleased | 2026-12-17 | 大文件阅读滚动性能 | [prd-2026-12-17-large-file-scroll.md](prd/prd-2026-12-17-large-file-scroll.md) | [tdd-2026-12-17-large-file-scroll.md](tdd-2026-12-17-large-file-scroll.md) |
+| unreleased | 2026-12-18 | 打印预览 | [prd-2026-12-18-print-preview.md](prd/prd-2026-12-18-print-preview.md) | [tdd-2026-12-18-print-preview.md](tdd/tdd-2026-12-18-print-preview.md) |
 
 未单独成对的发布：
 
@@ -165,6 +166,12 @@ v1.0.0 打开过的 PDF 按最近打开倒序，可移除
   → v1.0.35 打开的 PDF 复制进书库，原文件改名或移动后进度还在
   → v1.0.39 文库改为书架，文件夹是一层书架，删除会清掉这些书自己的笔记和单词语境
   → v1.0.40 文库成为顶部标签；进入时收起目录，封面不铺底并显示阅读时间
+```
+
+### 打印
+
+```text
+unreleased 应用内打印预览：全部页面 / 当前页、缩略图翻页、含阅读标注，再交给系统打印面板
 ```
 
 ### 安装与更新

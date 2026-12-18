@@ -14,6 +14,8 @@ extension Notification.Name {
     static let restoreReadingViewport = Notification.Name("restoreReadingViewport")
     static let outlineNavigate        = Notification.Name("outlineNavigate")
     static let presentWorkspaceSearch = Notification.Name("presentWorkspaceSearch")
+    static let presentPrintPreview    = Notification.Name("presentPrintPreview")
+    static let flushAnnotations       = Notification.Name("flushAnnotations")
     static let highlightSearchQuery   = Notification.Name("highlightSearchQuery")
 }
 
@@ -173,6 +175,14 @@ struct ReaderEventBus {
 
     func postPresentWorkspaceSearch() {
         center.post(name: .presentWorkspaceSearch, object: nil)
+    }
+
+    func postPresentPrintPreview() {
+        center.post(name: .presentPrintPreview, object: nil)
+    }
+
+    func postFlushAnnotations() {
+        center.post(name: .flushAnnotations, object: nil)
     }
 
     func postHighlightSearchQuery(query: String, page: Int, filePath: String) {

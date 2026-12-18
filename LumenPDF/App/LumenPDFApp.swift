@@ -60,6 +60,13 @@ struct LumenPDFApp: App {
                 }
                 .keyboardShortcut("f", modifiers: .command)
             }
+            CommandGroup(replacing: .printItem) {
+                Button("打印预览…") {
+                    presentPrintPreviewIfMainWindow()
+                }
+                .keyboardShortcut("p", modifiers: .command)
+                .disabled(appState.selectedDocument == nil)
+            }
             CommandGroup(replacing: .appSettings) {
                 OpenSettingsCommandButton()
             }
@@ -93,13 +100,19 @@ private struct OpenSettingsCommandButton: View {
 }
 
 private func presentWorkspaceSearchIfMainWindow() {
-    if let key = NSApp.keyWindow,
-       key.frameAutosaveName == "LumenPDFSettings"
-        || key.identifier?.rawValue.contains(AppSceneID.settings) == true
-    {
-        return
-    }
+    guard !isSettingsWindowKey else { return }
     ReaderEventBus.shared.postPresentWorkspaceSearch()
+}
+
+private func presentPrintPreviewIfMainWindow() {
+    guard !isSettingsWindowKey else { return }
+    ReaderEventBus.shared.postPresentPrintPreview()
+}
+
+private var isSettingsWindowKey: Bool {
+    guard let key = NSApp.keyWindow else { return false }
+    return key.frameAutosaveName == "LumenPDFSettings"
+        || key.identifier?.rawValue.contains(AppSceneID.settings) == true
 }
 
 private struct WindowFramePersistence: NSViewRepresentable {

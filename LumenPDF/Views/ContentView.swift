@@ -6,9 +6,22 @@ private enum WorkspaceTab: Hashable {
     case library, reader, vocabulary, notes
 }
 
+private struct PrintPreviewRequest: Identifiable {
+    let id = UUID()
+    let document: PdfDocument
+    let initialPageIndex: Int
+}
+
+private struct PendingPrintRequest {
+    let document: PDFDocument
+    let fileName: String
+}
+
 struct ContentView: View {
     @EnvironmentObject private var appState: AppState
     @State private var showSetupSheet = false
+    @State private var printPreviewRequest: PrintPreviewRequest?
+    @State private var pendingPrintRequest: PendingPrintRequest?
     @State private var inspectorTransitionID: UUID?
     @StateObject private var inspectorModel = ReadingInspectorModel()
     @StateObject private var selectionActionBarModel = SelectionActionBarModel()
@@ -261,6 +274,18 @@ struct ContentView: View {
                 .environmentObject(appUpdate)
                 .frame(idealWidth: 940, minHeight: 600, idealHeight: 680)
         }
+        .sheet(item: $printPreviewRequest, onDismiss: runPendingPrint) { request in
+            PrintPreviewView(
+                document: request.document,
+                initialPageIndex: request.initialPageIndex
+            ) { printDocument in
+                pendingPrintRequest = PendingPrintRequest(
+                    document: printDocument,
+                    fileName: request.document.fileName
+                )
+                printPreviewRequest = nil
+            }
+        }
         .onChange(of: appState.activeTab) { _, _ in
             selectionActionBarModel.dismiss()
             readingPopoverModel.dismiss()
@@ -271,6 +296,9 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .presentWorkspaceSearch)) { _ in
             presentWorkspaceSearch()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .presentPrintPreview)) { _ in
+            presentPrintPreview()
         }
         .onDisappear { readingPopoverModel.dismiss() }
     }
@@ -355,6 +383,23 @@ struct ContentView: View {
             .padding(.trailing, 10)
             .padding(.vertical, 3)
         }
+    }
+
+    private func presentPrintPreview() {
+        guard let document = appState.selectedDocument else { return }
+        selectionActionBarModel.dismiss()
+        readingPopoverModel.dismiss()
+        ReaderEventBus.shared.postFlushAnnotations()
+        printPreviewRequest = PrintPreviewRequest(
+            document: document,
+            initialPageIndex: appState.currentPageIndex
+        )
+    }
+
+    private func runPendingPrint() {
+        guard let request = pendingPrintRequest else { return }
+        pendingPrintRequest = nil
+        PDFPrintService.run(document: request.document, jobTitle: request.fileName)
     }
 
     private func presentWorkspaceSearch() {
